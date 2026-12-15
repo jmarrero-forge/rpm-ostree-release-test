@@ -1,0 +1,12 @@
+# SCRATCH ONLY: check that pull_request events trigger workflows here.
+name: PR probe
+on:
+  pull_request:
+    types: [opened, closed]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ github.event.action }} merged=${{ github.event.pull_request.merged }}"
