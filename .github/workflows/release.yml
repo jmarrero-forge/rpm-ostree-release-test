@@ -1,0 +1,83 @@
+# When a PR labelled "release" (see scheduled-release.yml) is merged, push a
+# signed tag and create a draft GitHub release with the tarball attached.
+# Adapted from bootc's release.yml; see docs/RELEASE.md.
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'release')
+    runs-on: ubuntu-latest
+    container: quay.io/coreos-assembler/fcos-buildroot:testing-devel
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Install gh
+        run: dnf -y install gh
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          submodules: true
+          token: ${{ steps.app-token.outputs.token }}
+
+      # https://github.com/actions/checkout/issues/760; '*' covers the submodules too.
+      - name: Mark git checkout as safe
+        run: git config --global --add safe.directory '*'
+
+      - name: Extract version
+        id: version
+        run: |
+          version=$(ci/release.sh version)
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Import GPG key
+        uses: crazy-max/ghaction-import-gpg@v7
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+          git_user_signingkey: true
+          git_tag_gpgsign: true
+
+      - name: Create and push signed tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ci/release.sh tag "${VERSION}"
+
+      # The tarball is named after `git describe`, so this must run at the tag.
+      - name: Build tarball
+        run: |
+          cargo install --locked --root target/cargo-vendor-filterer cargo-vendor-filterer
+          make -C packaging -f Makefile.dist-packaging dist-snapshot
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: packaging/rpm-ostree-${{ steps.version.outputs.version }}.tar.xz
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ci/release.sh draft "${VERSION}" "packaging/rpm-ostree-${VERSION}.tar.xz"
