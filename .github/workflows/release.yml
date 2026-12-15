@@ -1,10 +1,14 @@
 # When a PR labelled "release" (see scheduled-release.yml) is merged, push a
 # signed tag and create a draft GitHub release with the tarball attached.
 # Adapted from bootc's release.yml; see docs/RELEASE.md.
+#
+# The tarball is built in a job without secrets or credentials; only the
+# release job, which runs no project code beyond ci/release.sh, gets them.
 name: Release
 
 on:
   pull_request:
+    branches: [main]
     types: [closed]
 
 permissions:
@@ -15,26 +19,24 @@ defaults:
     shell: bash
 
 jobs:
-  release:
-    if: github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'release')
+  build:
+    if: >-
+      github.repository == 'jmarrero-forge/rpm-ostree-release-test' &&
+      github.event.pull_request.merged &&
+      contains(github.event.pull_request.labels.*.name, 'release')
     runs-on: ubuntu-latest
     container: quay.io/coreos-assembler/fcos-buildroot:testing-devel
-    # SCRATCH ONLY: github.token instead of the GitHub App token.
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Install gh
-        run: dnf -y install gh
-
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
-          fetch-depth: 0
           submodules: true
-          token: ${{ github.token }}
+          persist-credentials: false
 
       # https://github.com/actions/checkout/issues/760; '*' covers the submodules too.
       - name: Mark git checkout as safe
@@ -46,6 +48,45 @@ jobs:
           version=$(ci/release.sh version)
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
+      # The tag doesn't exist yet, so name the version explicitly instead of
+      # using `git describe`; the result is the same as building at the tag.
+      - name: Build tarball
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cargo install --locked --root target/cargo-vendor-filterer cargo-vendor-filterer --version ^0.5
+          make -C packaging -f Makefile.dist-packaging dist-snapshot GITREV=HEAD PKG_VER="rpm-ostree-${VERSION}"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarball
+          path: packaging/rpm-ostree-${{ steps.version.outputs.version }}.tar.xz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    # SCRATCH ONLY: github.token instead of the GitHub App token.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    # Serialize runs for the same version, e.g. a re-run racing the first run.
+    concurrency:
+      group: release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      # Full history and tags for the shortlog since the previous tag.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Import GPG key
         uses: crazy-max/ghaction-import-gpg@v7
         with:
@@ -54,25 +95,64 @@ jobs:
           git_user_signingkey: true
           git_tag_gpgsign: true
 
-      - name: Create and push signed tag
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+      - name: Create signed tag
         run: ci/release.sh tag "${VERSION}"
 
-      # The tarball is named after `git describe`, so this must run at the tag.
-      - name: Build tarball
+      # Only this git command gets the token, through a credential helper.
+      # Pushing an existing identical tag is a no-op.
+      - name: Push tag
+        env:
+          TOKEN: ${{ github.token }}
         run: |
-          cargo install --locked --root target/cargo-vendor-filterer cargo-vendor-filterer
-          make -C packaging -f Makefile.dist-packaging dist-snapshot
+          git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=${TOKEN}"; }; f' \
+            push origin "refs/tags/v${VERSION}"
+
+      - name: Download tarball
+        uses: actions/download-artifact@v4.1.7
+        with:
+          name: tarball
 
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
-          subject-path: packaging/rpm-ostree-${{ steps.version.outputs.version }}.tar.xz
+          subject-path: rpm-ostree-${{ env.VERSION }}.tar.xz
 
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: ci/release.sh draft "${VERSION}" "packaging/rpm-ostree-${VERSION}.tar.xz"
+        run: ci/release.sh draft "${VERSION}" "rpm-ostree-${VERSION}.tar.xz"
+
+  # SCRATCH ONLY: check that the tarball built without the tag is identical to
+  # what dist-snapshot produces at the pushed signed tag.
+  compare:
+    needs: [build, release]
+    runs-on: ubuntu-latest
+    container: quay.io/coreos-assembler/fcos-buildroot:testing-devel
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ needs.build.outputs.version }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - run: git config --global --add safe.directory '*'
+      - name: Build at the tag
+        run: |
+          git describe --tags --exact-match
+          cargo install --locked --root target/cargo-vendor-filterer cargo-vendor-filterer --version ^0.5
+          make -C packaging -f Makefile.dist-packaging dist-snapshot
+      - uses: actions/download-artifact@v4.1.7
+        with:
+          name: tarball
+          path: artifact
+      - name: Compare
+        run: |
+          sha256sum "packaging/rpm-ostree-${VERSION}.tar.xz" "artifact/rpm-ostree-${VERSION}.tar.xz"
+          cmp "packaging/rpm-ostree-${VERSION}.tar.xz" "artifact/rpm-ostree-${VERSION}.tar.xz"
+          echo "Tarballs are identical"

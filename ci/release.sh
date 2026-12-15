@@ -54,7 +54,7 @@ bump() {
 
 # Print the tag before REV and the shortlog since it, without dependabot's commits.
 prev_tag() {
-    git describe --tags --abbrev=0 "$1^"
+    git describe --tags --abbrev=0 --match 'v[0-9]*' "$1^"
 }
 shortlog() {
     local prev
@@ -62,7 +62,8 @@ shortlog() {
     git shortlog --no-merges --perl-regexp --author='^(?!dependabot)' "${prev}..$1"
 }
 
-# Create the signed tag vVERSION at HEAD and push it, unless it exists.
+# Create the signed tag vVERSION at HEAD, unless it exists. The workflow
+# pushes it, so that only that step needs credentials.
 tag() {
     local tag=v$1 tagged log
     if tagged=$(git rev-parse -q --verify "refs/tags/${tag}^{commit}"); then
@@ -78,22 +79,22 @@ ${fence}
 ${log}
 ${fence}
 EOF
-    git push origin "refs/tags/${tag}"
 }
 
 # Create a draft GitHub release for vVERSION with TARBALL attached and the
 # shortlog as its body. If a draft already exists, only replace its tarball;
 # a published release is left alone.
 draft() {
-    local tag=v$1 tarball=$2 is_draft log prev
-    if is_draft=$(gh release view "${tag}" --json isDraft --jq .isDraft 2>/dev/null); then
-        if test "${is_draft}" = true; then
+    local tag=v$1 tarball=$2 found log prev
+    if found=$(gh release view "${tag}" --json isDraft --jq .isDraft 2>&1); then
+        if test "${found}" = true; then
             gh release upload --clobber "${tag}" "${tarball}"
         else
             echo "Release ${tag} is already published; leaving it alone"
         fi
         return
     fi
+    test "${found}" = "release not found" || fatal "failed to look up release ${tag}: ${found}"
     log=$(shortlog "${tag}")
     prev=$(prev_tag "${tag}")
     gh release create "${tag}" --draft --verify-tag --title "${tag}" --notes-file - "${tarball}" <<EOF

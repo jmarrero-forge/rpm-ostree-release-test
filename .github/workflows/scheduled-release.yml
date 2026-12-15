@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   create-release-pr:
+    if: github.repository == 'jmarrero-forge/rpm-ostree-release-test'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -22,7 +23,19 @@ jobs:
         with:
           persist-credentials: false
 
+      # Leave an unmerged release PR alone rather than opening a second one,
+      # e.g. when last month's is still waiting for review at the next cron run.
+      - name: Check for an open release PR
+        id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh pr list --repo "${GITHUB_REPOSITORY}" --label release --state open --json url --jq '.[0].url // ""')
+          test -z "${pr}" || echo "::notice::Release PR ${pr} is still open; not opening another"
+          echo "pr=${pr}" >> "$GITHUB_OUTPUT"
+
       - name: Bump version
+        if: steps.open.outputs.pr == ''
         id: bump
         run: |
           version=$(ci/release.sh bump)
@@ -31,6 +44,7 @@ jobs:
       # The commit is created through the API with the app token, so GitHub
       # signs it; no GPG key is needed here.
       - name: Create Pull Request
+        if: steps.open.outputs.pr == ''
         uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ github.token }}

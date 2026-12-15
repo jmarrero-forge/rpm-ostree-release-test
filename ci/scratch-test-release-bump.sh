@@ -48,3 +48,8 @@ ci/release.sh shortlog v2026.2 | tee shortlog.txt
 grep -q '^Joseph Marrero' shortlog.txt
 fails grep -qi dependabot shortlog.txt
 echo "Shortlog test passed"
+# A failed release lookup other than "release not found" is an error
+out=$(GH_TOKEN=bogus GH_REPO="${GITHUB_REPOSITORY}" ci/release.sh draft 1999.1 /dev/null 2>&1) && exit 1
+echo "${out}"
+grep -q 'failed to look up release v1999.1' <<<"${out}"
+echo "Lookup error test passed"
