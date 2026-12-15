@@ -111,9 +111,9 @@ EOF
 
 cmd=${1:-}
 case "${cmd}" in
-version | bump | tag | draft)
+version | bump | shortlog | tag | draft)
     shift
     "${cmd}" "$@"
     ;;
-*) fatal "usage: $0 version | bump [YEAR] | tag VERSION | draft VERSION TARBALL" ;;
+*) fatal "usage: $0 version | bump [YEAR] | shortlog REV | tag VERSION | draft VERSION TARBALL" ;;
 esac

@@ -10,5 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - run: shellcheck ci/release.sh
       - run: ci/scratch-test-release-bump.sh

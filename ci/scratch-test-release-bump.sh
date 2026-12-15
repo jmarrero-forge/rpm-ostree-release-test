@@ -42,3 +42,9 @@ fails ci/release.sh version
 fails ci/release.sh bump "${year}"
 git checkout -q -- configure.ac packaging/rpm-ostree.spec
 echo "All release bump tests passed"
+# The shortlog leaves out dependabot's commits (v2026.1..v2026.2 has one)
+git log --no-merges --format=%an v2026.1..v2026.2 | grep -q dependabot
+ci/release.sh shortlog v2026.2 | tee shortlog.txt
+grep -q '^Joseph Marrero' shortlog.txt
+fails grep -qi dependabot shortlog.txt
+echo "Shortlog test passed"
