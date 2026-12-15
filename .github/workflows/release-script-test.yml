@@ -1,0 +1,14 @@
+# SCRATCH ONLY: lint ci/release.sh and test its version bump, including the
+# year rollover, by passing fake years.
+name: Release script test
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck ci/release.sh
+      - run: ci/scratch-test-release-bump.sh

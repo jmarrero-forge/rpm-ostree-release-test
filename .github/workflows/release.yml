@@ -19,17 +19,12 @@ jobs:
     if: github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'release')
     runs-on: ubuntu-latest
     container: quay.io/coreos-assembler/fcos-buildroot:testing-devel
+    # SCRATCH ONLY: github.token instead of the GitHub App token.
     permissions:
-      contents: read
+      contents: write
       id-token: write
       attestations: write
     steps:
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
       - name: Install gh
         run: dnf -y install gh
 
@@ -39,7 +34,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           submodules: true
-          token: ${{ steps.app-token.outputs.token }}
+          token: ${{ github.token }}
 
       # https://github.com/actions/checkout/issues/760; '*' covers the submodules too.
       - name: Mark git checkout as safe
@@ -77,7 +72,7 @@ jobs:
 
       - name: Create draft release
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.version.outputs.version }}
         run: ci/release.sh draft "${VERSION}" "packaging/rpm-ostree-${VERSION}.tar.xz"

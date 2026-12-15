@@ -8,19 +8,15 @@ on:
     - cron: '0 8 1 * *'
   workflow_dispatch: {}
 
+# SCRATCH ONLY: github.token instead of the GitHub App token.
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 jobs:
   create-release-pr:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -37,7 +33,7 @@ jobs:
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8
         with:
-          token: ${{ steps.app-token.outputs.token }}
+          token: ${{ github.token }}
           sign-commits: true
           title: "Release ${{ steps.bump.outputs.version }}"
           commit-message: "Release ${{ steps.bump.outputs.version }}"
