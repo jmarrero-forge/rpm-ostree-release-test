@@ -1,0 +1,46 @@
+# SCRATCH ONLY: diagnose differences between the tarball built at the tag
+# and the one built with GITREV=HEAD PKG_VER=..., in one job.
+name: Tarball diff
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    container: quay.io/coreos-assembler/fcos-buildroot:testing-devel
+    env:
+      VERSION: ${{ inputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - run: git config --global --add safe.directory '*'
+      - run: cargo install --locked --root target/cargo-vendor-filterer cargo-vendor-filterer --version ^0.5
+      - name: Build both ways
+        run: |
+          set -x
+          make -C packaging -f Makefile.dist-packaging dist-snapshot
+          mkdir -p tagged && mv packaging/rpm-ostree-${VERSION}.tar.xz tagged/
+          make -C packaging -f Makefile.dist-packaging dist-snapshot GITREV=HEAD PKG_VER="rpm-ostree-${VERSION}"
+          mkdir -p head && mv packaging/rpm-ostree-${VERSION}.tar.xz head/
+          sha256sum tagged/*.xz head/*.xz
+          xz -dk tagged/*.xz head/*.xz
+          sha256sum tagged/*.tar head/*.tar
+          cmp -l tagged/*.tar head/*.tar | head -20 || true
+          diff <(tar -tvf tagged/*.tar) <(tar -tvf head/*.tar) | head -40 || true
+          head -c 1536 tagged/*.tar | strings | head; head -c 1536 head/*.tar | strings | head
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tagged
+          path: tagged/rpm-ostree-${{ inputs.version }}.tar.xz
